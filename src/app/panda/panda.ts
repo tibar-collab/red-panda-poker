@@ -17,34 +17,22 @@ export type PandaMood = 'idle' | 'waiting' | 'reveal' | 'happy';
   template: `
     <svg viewBox="0 0 220 190" role="img" [attr.aria-label]="label()">
       <g class="bob">
-        <!-- Ohren -->
-        <g class="ear ear-l">
-          <path d="M28 70 C 18 30, 40 8, 70 22 C 66 40, 52 60, 28 70 Z" fill="var(--panda-rust)" />
-          <path d="M36 60 C 30 36, 44 22, 62 28 C 58 40, 50 52, 36 60 Z" fill="var(--panda-white)" />
-          <path d="M42 54 C 40 40, 47 32, 56 33 C 54 42, 49 49, 42 54 Z" fill="var(--panda-dark)" />
-        </g>
-        <g class="ear ear-r">
-          <path d="M192 70 C 202 30, 180 8, 150 22 C 154 40, 168 60, 192 70 Z" fill="var(--panda-rust)" />
-          <path d="M184 60 C 190 36, 176 22, 158 28 C 162 40, 170 52, 184 60 Z" fill="var(--panda-white)" />
-          <path d="M178 54 C 180 40, 173 32, 164 33 C 166 42, 171 49, 178 54 Z" fill="var(--panda-dark)" />
-        </g>
-
         <!-- Kopf -->
-        <path
-          d="M110 30 C 170 30, 204 66, 204 106 C 204 150, 164 180, 110 180 C 56 180, 16 150, 16 106 C 16 66, 50 30, 110 30 Z"
-          fill="var(--panda-orange)"
-        />
-        <!-- Wangen -->
-        <path d="M18 112 C 22 92, 44 88, 60 104 C 62 128, 44 150, 30 146 C 22 138, 17 126, 18 112 Z" fill="var(--panda-white)" />
-        <path d="M202 112 C 198 92, 176 88, 160 104 C 158 128, 176 150, 190 146 C 198 138, 203 126, 202 112 Z" fill="var(--panda-white)" />
-        <!-- Augenbrauen-Flecken -->
-        <ellipse cx="76" cy="70" rx="14" ry="9" fill="var(--panda-white)" transform="rotate(-12 76 70)" />
-        <ellipse cx="144" cy="70" rx="14" ry="9" fill="var(--panda-white)" transform="rotate(12 144 70)" />
+        <path d="M110 26 L166 38 L208 94 L190 150 L110 184 L30 150 L12 94 L54 38 Z" fill="var(--panda-orange)" />
+        <!-- Wangen-Fell -->
+        <path d="M12 94 L50 102 L64 130 L48 158 L40 146 L26 152 L28 138 L8 130 Z" fill="var(--panda-white)" />
+        <path d="M 208 94 L 170 102 L 156 130 L 172 158 L 180 146 L 194 152 L 192 138 L 212 130 Z" fill="var(--panda-white)" />
+        <!-- Augenbrauen -->
+        <path d="M58 72 L94 62 L86 80 Z" fill="var(--panda-white)" />
+        <path d="M 162 72 L 126 62 L 134 80 Z" fill="var(--panda-white)" />
         <!-- Tränenstreifen -->
-        <path d="M66 86 C 58 100, 60 122, 74 140 C 82 130, 90 112, 86 92 Z" fill="var(--panda-rust)" />
-        <path d="M154 86 C 162 100, 160 122, 146 140 C 138 130, 130 112, 134 92 Z" fill="var(--panda-rust)" />
+        <path d="M64 86 L90 90 L84 112 L76 146 Z" fill="var(--panda-rust)" />
+        <path d="M 156 86 L 130 90 L 136 112 L 144 146 Z" fill="var(--panda-rust)" />
         <!-- Schnauze -->
-        <path d="M110 104 C 140 104, 156 122, 152 142 C 148 162, 128 170, 110 170 C 92 170, 72 162, 68 142 C 64 122, 80 104, 110 104 Z" fill="var(--panda-white)" />
+        <path d="M110 102 L146 114 L154 142 L110 174 L66 142 L74 114 Z" fill="var(--panda-white)" />
+        <!-- Ohren (vor dem Kopf, kantig) -->
+        <g class="ear ear-l"><path d="M20 82 L34 4 L86 36 Z" fill="var(--panda-rust)" /><path d="M34 66 L41 24 L72 42 Z" fill="var(--panda-white)" /><path d="M42 56 L46 36 L62 46 Z" fill="var(--panda-dark)" /></g>
+        <g class="ear ear-r"><path d="M 200 82 L 186 4 L 134 36 Z" fill="var(--panda-rust)" /><path d="M 186 66 L 179 24 L 148 42 Z" fill="var(--panda-white)" /><path d="M 178 56 L 174 36 L 158 46 Z" fill="var(--panda-dark)" /></g>
 
         <!-- Augen -->
         <g class="eyes">
@@ -71,7 +59,7 @@ export type PandaMood = 'idle' | 'waiting' | 'reveal' | 'happy';
         </g>
 
         <!-- Nase & Mund -->
-        <path d="M98 118 C 98 112, 122 112, 122 118 C 122 126, 114 130, 110 130 C 106 130, 98 126, 98 118 Z" fill="var(--panda-dark)" />
+        <path class="nose" d="M96 116 L124 116 L110 132 Z" fill="var(--panda-dark)" />
         @switch (mood()) {
           @case ('happy') {
             <path d="M94 140 Q 110 162 126 140 Z" fill="var(--panda-dark)" />
