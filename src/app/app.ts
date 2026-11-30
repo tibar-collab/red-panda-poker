@@ -22,6 +22,13 @@ export class App {
     this.poker.readRoomFromUrl();
   }
 
+  @HostListener('document:visibilitychange')
+  @HostListener('window:online')
+  @HostListener('window:focus')
+  protected onWake(): void {
+    if (document.visibilityState === 'visible') this.poker.wakeUp();
+  }
+
   /** Raumwechsel über die URL (…/#/anderer-raum). */
   @HostListener('window:hashchange')
   protected async onHashChange(): Promise<void> {

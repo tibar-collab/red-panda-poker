@@ -75,6 +75,8 @@ export class PokerService {
   private readonly myId = crypto.randomUUID();
   private lastSent = '';
   private heartbeat: ReturnType<typeof setInterval> | undefined;
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  private retries = 0;
 
   readonly room = signal(DEFAULT_ROOM);
   readonly status = signal<ConnectionStatus>('offline');
@@ -167,9 +169,17 @@ export class PokerService {
       return;
     }
 
+    this.connect();
+  }
+
+  /** Kanal aufbauen. Bei Verbindungsabbruch wird automatisch neu verbunden. */
+  private connect(): void {
     this.status.set('connecting');
     this.supabase ??= createClient(SUPABASE_URL, SUPABASE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
+      // Heartbeat in einem Web Worker: Browser drosseln Timer in Hintergrund-Tabs
+      // (z. B. beim Bildschirmteilen im Meeting) – sonst reißt die Verbindung ab.
+      realtime: { worker: true },
     });
     const channel = this.supabase.channel(`poker:${this.room()}`, {
       config: { presence: { key: this.myId }, broadcast: { self: false } },
@@ -185,26 +195,61 @@ export class PokerService {
     channel.on('broadcast', { event: 'hello' }, () => this.publish(true));
 
     channel.subscribe((state) => {
+      if (this.channel !== channel) return;
       if (state === 'SUBSCRIBED') {
         this.status.set('online');
+        this.retries = 0;
         void channel.track({ id: this.myId });
         void channel.send({ type: 'broadcast', event: 'hello', payload: {} });
         this.publish(true);
         clearInterval(this.heartbeat);
         // Regelmäßig den eigenen Stand wiederholen – heilt verlorene Nachrichten.
         this.heartbeat = setInterval(() => this.publish(true), 15_000);
-      } else if (state === 'CHANNEL_ERROR' || state === 'TIMED_OUT') {
+      } else {
+        // CHANNEL_ERROR, TIMED_OUT oder CLOSED
+        console.warn('[poker] Kanalstatus', state);
         this.status.set('error');
-      } else if (state === 'CLOSED' && this.channel === channel) {
-        this.status.set('error');
+        this.scheduleReconnect();
       }
     });
+  }
+
+  /** Kanal verwerfen und mit wachsender Wartezeit (1 s … 15 s) neu aufbauen. */
+  private scheduleReconnect(delay = Math.min(15_000, 1000 * 2 ** this.retries)): void {
+    if (this.reconnectTimer || !this.channel) return;
+    this.retries++;
+    this.reconnectTimer = setTimeout(() => void this.reconnect(), delay);
+  }
+
+  private async reconnect(): Promise<void> {
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    const old = this.channel;
+    if (!old) return; // inzwischen verlassen
+    this.channel = null;
+    clearInterval(this.heartbeat);
+    await this.supabase?.removeChannel(old).catch(() => undefined);
+    if (this.status() === 'offline') return;
+    this.lastSent = '';
+    this.connect();
+  }
+
+  /** Tab wieder sichtbar / Netz wieder da: sofort neu verbinden, falls nötig. */
+  wakeUp(): void {
+    if (this.channel && this.status() === 'error') {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+      void this.reconnect();
+    }
   }
 
   async leave(): Promise<void> {
     const ch = this.channel;
     this.channel = null;
     clearInterval(this.heartbeat);
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    this.retries = 0;
     this.states.set(new Map());
     this.online.set(new Set());
     this.myVote.set(null);
