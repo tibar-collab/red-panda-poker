@@ -16,13 +16,16 @@ Planning Poker fürs Refinement – ohne Werbung, im Rote-Panda-Design.
 ## Technik
 
 - **Angular 22** (Standalone Components, Signals, zoneless)
-- **Supabase Realtime** – ohne Datenbanktabellen:
-  - *Presence* zeigt, wer gerade im Raum ist.
-  - *Broadcast* überträgt den Zustand jedes Teilnehmers (Name, gewählt ja/nein,
-    Karte erst nach dem Aufdecken, aktuelle Runde). Jeder Client wiederholt
-    seinen Stand alle 15 s, damit verlorene Nachrichten sich selbst heilen.
+- **Supabase REST-API (normales HTTPS)** – bewusst *ohne* WebSockets, weil
+  Firmen-Proxys WebSockets oft blockieren:
+  - Jeder Teilnehmer hat einen Eintrag in der Tabelle `poker_members`
+    (Raum, Name, gewählt ja/nein, Karte erst nach dem Aufdecken, Rundenstand).
+  - Alle Clients fragen den Raum ca. jede Sekunde ab und schreiben ihren
+    Eintrag bei Änderungen sofort, sonst alle 8 s als Lebenszeichen.
+    Wer 25 s kein Lebenszeichen sendet, gilt als gegangen.
   - Die „neueste“ Runde gewinnt (höchste Rundennummer, dann jüngster
     Zeitstempel) – so übernehmen Nachzügler automatisch den aktuellen Stand.
+  - Einträge älter als 1 Tag löscht ein Datenbank-Trigger automatisch.
 - **GitHub Pages** – Deployment per GitHub Actions bei jedem Push auf `main`.
 - Ein zweiter Workflow pingt Supabase alle 3 Tage, damit das kostenlose
   Projekt nicht pausiert wird.
@@ -34,7 +37,7 @@ Publishable Key stehen in `src/app/config.ts` – der Key ist öffentlich gedach
 
 | Datei | Inhalt |
 |---|---|
-| `src/app/poker.service.ts` | Echtzeit-Logik (Supabase-Kanal, Runden-Zustand, Auswertung) |
+| `src/app/poker.service.ts` | Synchronisierung (Abfrage-Schleife, Runden-Zustand, Auswertung) |
 | `src/app/room/` | Spieltisch, Kartenhand, Ergebnis |
 | `src/app/join/` | Anmeldung mit Namen |
 | `src/app/panda/` | Maskottchen als SVG mit Stimmungen |
@@ -52,5 +55,9 @@ Mehrere Spieler testen: dieselbe URL in mehreren Tabs/Fenstern öffnen.
 
 ## Hinweis
 
-Wer den Link kennt, kann den Raum betreten. Es werden keine Daten gespeichert –
-Schätzungen existieren nur, solange jemand im Raum ist.
+Wer den Link kennt, kann den Raum betreten. Es gibt keine Anmeldung;
+gespeichert werden nur Anzeigename und Karte, nach spätestens einem Tag wird
+alles automatisch gelöscht.
+
+**Netzwerkprobleme?** `…/red-panda-poker/check.html` prüft, welche Dienste aus
+dem aktuellen Netz erreichbar sind.

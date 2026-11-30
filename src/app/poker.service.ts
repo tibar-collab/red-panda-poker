@@ -1,13 +1,11 @@
 import { Injectable, computed, effect, signal } from '@angular/core';
-import { RealtimeChannel, SupabaseClient, createClient } from '@supabase/supabase-js';
 import { DEFAULT_ROOM, SUPABASE_KEY, SUPABASE_URL, cardValue } from './config';
 
 /**
- * Zustand einer Schätzrunde. Jeder Client schickt seine Sicht davon mit jeder
- * Zustandsnachricht mit. Gewinner ist immer die "neueste" Runde
- * (höchste Rundennummer, bei Gleichstand der jüngste Zeitstempel).
- * So brauchen wir weder Server noch Datenbank, und wer später dazukommt,
- * übernimmt automatisch den aktuellen Stand.
+ * Zustand einer Schätzrunde. Jeder Client speichert seine Sicht davon in
+ * seinem Eintrag. Gewinner ist immer die "neueste" Runde (höchste
+ * Rundennummer, bei Gleichstand der jüngste Zeitstempel). So braucht es keine
+ * Server-Logik, und wer später dazukommt, übernimmt automatisch den Stand.
  */
 export interface RoundState {
   n: number;
@@ -16,7 +14,7 @@ export interface RoundState {
   at: number;
 }
 
-/** Was jeder Client per Broadcast von sich veröffentlicht. */
+/** Was jeder Client von sich in der Tabelle poker_members speichert. */
 interface MemberState {
   id: string;
   name: string;
@@ -25,6 +23,12 @@ interface MemberState {
   /** Wird erst nach dem Aufdecken veröffentlicht. */
   vote: string | null;
   round: RoundState;
+}
+
+/** Zeile aus der Tabelle (updated_at setzt der Server). */
+interface MemberRow extends MemberState {
+  room: string;
+  updated_at: string;
 }
 
 export interface Participant {
@@ -40,6 +44,20 @@ export type ConnectionStatus = 'offline' | 'connecting' | 'online' | 'error';
 
 const NAME_KEY = 'rpp.name';
 const SPECTATOR_KEY = 'rpp.spectator';
+
+/** Wie oft abgefragt wird (sichtbarer Tab). */
+const POLL_MS = 1000;
+/** Spätestens so oft schreibt jeder Client seinen Eintrag neu ("ich bin noch da"). */
+const HEARTBEAT_MS = 8000;
+/** Ohne Lebenszeichen seit so langer Zeit gilt jemand als gegangen. */
+const STALE_MS = 25000;
+
+const REST = `${SUPABASE_URL}/rest/v1/poker_members`;
+const HEADERS = {
+  apikey: SUPABASE_KEY,
+  Authorization: `Bearer ${SUPABASE_KEY}`,
+  'Content-Type': 'application/json',
+};
 
 function newerRound(a: RoundState, b: RoundState): RoundState {
   if (a.n !== b.n) return a.n > b.n ? a : b;
@@ -69,14 +87,16 @@ function safeSet(key: string, value: string | null): void {
 
 @Injectable({ providedIn: 'root' })
 export class PokerService {
-  private supabase: SupabaseClient | null = null;
-  private channel: RealtimeChannel | null = null;
   /** Eine ID pro Browser-Tab, damit zwei Tabs zwei Teilnehmer sind. */
   private readonly myId = crypto.randomUUID();
+  private active = false;
+  private loopTimer: ReturnType<typeof setTimeout> | undefined;
+  private ticking = false;
+  private dirty = true;
+  private lastWrite = 0;
   private lastSent = '';
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
-  private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-  private retries = 0;
+  /** Serverzeit unseres letzten Schreibens – Bezugspunkt für "wer ist online". */
+  private myServerTime = 0;
 
   readonly room = signal(DEFAULT_ROOM);
   readonly status = signal<ConnectionStatus>('offline');
@@ -84,13 +104,8 @@ export class PokerService {
   readonly spectator = signal<boolean>(safeGet(SPECTATOR_KEY) === '1');
   readonly myVote = signal<string | null>(null);
   readonly round = signal<RoundState>({ n: 0, revealed: false, topic: '', at: 0 });
-  /** Letzter bekannter Zustand je Teilnehmer (per Broadcast). */
-  private readonly states = signal(new Map<string, MemberState>());
-  /** Wer laut Presence gerade verbunden ist. */
-  private readonly online = signal(new Set<string>());
-  private readonly others = computed(() =>
-    [...this.states().values()].filter((p) => this.online().has(p.id)),
-  );
+  /** Zuletzt gelesene Einträge der anderen (nur die "frischen"). */
+  private readonly others = signal<MemberState[]>([]);
 
   readonly joined = computed(() => this.status() !== 'offline');
 
@@ -109,6 +124,8 @@ export class PokerService {
         this.warningTimer = setTimeout(() => this.showConnectionWarning.set(true), 5000);
       }
     });
+    // Beim Schließen des Tabs den eigenen Eintrag entfernen.
+    addEventListener('pagehide', () => this.removeMe(true));
   }
 
   readonly participants = computed<Participant[]>(() => {
@@ -181,100 +198,24 @@ export class PokerService {
     safeSet(SPECTATOR_KEY, spectator ? '1' : '0');
     if (spectator) this.myVote.set(null);
 
-    if (this.channel) {
+    if (this.active) {
       this.publish();
       return;
     }
-
-    this.connect();
-  }
-
-  /** Kanal aufbauen. Bei Verbindungsabbruch wird automatisch neu verbunden. */
-  private connect(): void {
+    this.active = true;
     this.status.set('connecting');
-    this.supabase ??= createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-      // Heartbeat in einem Web Worker: Browser drosseln Timer in Hintergrund-Tabs
-      // (z. B. beim Bildschirmteilen im Meeting) – sonst reißt die Verbindung ab.
-      realtime: { worker: true },
-    });
-    const channel = this.supabase.channel(`poker:${this.room()}`, {
-      config: { presence: { key: this.myId }, broadcast: { self: false } },
-    });
-    this.channel = channel;
-
-    // Presence: nur "wer ist gerade online".
-    channel.on('presence', { event: 'sync' }, () => {
-      this.online.set(new Set(Object.keys(channel.presenceState())));
-    });
-    // Broadcast: der eigentliche Zustand jedes Teilnehmers.
-    channel.on('broadcast', { event: 'state' }, ({ payload }) => this.onState(payload as MemberState));
-    channel.on('broadcast', { event: 'hello' }, () => this.publish(true));
-
-    channel.subscribe((state) => {
-      if (this.channel !== channel) return;
-      if (state === 'SUBSCRIBED') {
-        this.status.set('online');
-        this.retries = 0;
-        void channel.track({ id: this.myId });
-        void channel.send({ type: 'broadcast', event: 'hello', payload: {} });
-        this.publish(true);
-        clearInterval(this.heartbeat);
-        // Regelmäßig den eigenen Stand wiederholen – heilt verlorene Nachrichten.
-        this.heartbeat = setInterval(() => this.publish(true), 15_000);
-      } else {
-        // CHANNEL_ERROR, TIMED_OUT oder CLOSED
-        console.warn('[poker] Kanalstatus', state);
-        this.status.set('error');
-        this.scheduleReconnect();
-      }
-    });
-  }
-
-  /** Kanal verwerfen und mit wachsender Wartezeit (1 s … 15 s) neu aufbauen. */
-  private scheduleReconnect(delay = Math.min(15_000, 1000 * 2 ** this.retries)): void {
-    if (this.reconnectTimer || !this.channel) return;
-    this.retries++;
-    this.reconnectTimer = setTimeout(() => void this.reconnect(), delay);
-  }
-
-  private async reconnect(): Promise<void> {
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = undefined;
-    const old = this.channel;
-    if (!old) return; // inzwischen verlassen
-    this.channel = null;
-    clearInterval(this.heartbeat);
-    await this.supabase?.removeChannel(old).catch(() => undefined);
-    if (this.status() === 'offline') return;
+    this.dirty = true;
     this.lastSent = '';
-    this.connect();
-  }
-
-  /** Tab wieder sichtbar / Netz wieder da: sofort neu verbinden, falls nötig. */
-  wakeUp(): void {
-    if (this.channel && this.status() === 'error') {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = undefined;
-      void this.reconnect();
-    }
+    void this.tick();
   }
 
   async leave(): Promise<void> {
-    const ch = this.channel;
-    this.channel = null;
-    clearInterval(this.heartbeat);
-    clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = undefined;
-    this.retries = 0;
-    this.states.set(new Map());
-    this.online.set(new Set());
+    this.active = false;
+    clearTimeout(this.loopTimer);
+    this.others.set([]);
     this.myVote.set(null);
     this.status.set('offline');
-    if (ch) {
-      await ch.untrack().catch(() => undefined);
-      await this.supabase?.removeChannel(ch);
-    }
+    await this.removeMe(false);
   }
 
   vote(card: string): void {
@@ -305,36 +246,113 @@ export class PokerService {
     this.publish();
   }
 
-  private onState(p: MemberState): void {
-    if (!p?.id || p.id === this.myId || !p.round) return;
-    this.states.update((m) => new Map(m).set(p.id, p));
-
-    const mine = this.round();
-    const best = newerRound(mine, p.round);
-    if (!sameRound(best, mine)) {
-      if (best.n > mine.n) this.myVote.set(null);
-      this.round.set(best);
-    }
-    // Ggf. unsere Karte nach dem Aufdecken nachreichen o. Ä.
-    this.publish();
+  /** Tab wieder sichtbar / Netz wieder da: sofort abfragen. */
+  wakeUp(): void {
+    if (this.active) void this.tick();
   }
 
-  /** Eigenen Zustand an alle senden (nur wenn sich etwas geändert hat, außer force). */
-  private publish(force = false): void {
-    const ch = this.channel;
-    if (!ch || this.status() !== 'online') return;
+  /** Eigene Änderung so schnell wie möglich schreiben. */
+  private publish(): void {
+    this.dirty = true;
+    if (this.active) void this.tick();
+  }
+
+  private myState(): MemberState & { room: string } {
     const round = this.round();
-    const payload: MemberState = {
+    return {
+      room: this.room(),
       id: this.myId,
       name: this.name(),
       spectator: this.spectator(),
       voted: this.myVote() !== null,
+      // Die eigene Karte wird erst nach dem Aufdecken gespeichert.
       vote: round.revealed ? this.myVote() : null,
       round,
     };
-    const json = JSON.stringify(payload);
-    if (!force && json === this.lastSent) return;
-    this.lastSent = json;
-    void ch.send({ type: 'broadcast', event: 'state', payload });
+  }
+
+  /** Ein Durchlauf: ggf. eigenen Eintrag schreiben, dann alle Einträge des Raums lesen. */
+  private async tick(): Promise<void> {
+    if (!this.active) return;
+    if (this.ticking) {
+      return; // läuft gerade; publish() setzt dirty, der nächste Durchlauf schreibt
+    }
+    this.ticking = true;
+    clearTimeout(this.loopTimer);
+    let ok = true;
+    try {
+      // Mehrfach schreiben, falls sich während des Lesens etwas geändert hat
+      for (let i = 0; i < 3; i++) {
+        const state = this.myState();
+        const json = JSON.stringify(state);
+        const due = Date.now() - this.lastWrite > HEARTBEAT_MS;
+        if (this.dirty || due || json !== this.lastSent) {
+          this.dirty = false;
+          await this.write(state);
+          this.lastSent = json;
+          this.lastWrite = Date.now();
+        }
+        await this.read();
+        if (!this.dirty && JSON.stringify(this.myState()) === this.lastSent) break;
+      }
+      this.status.set('online');
+    } catch (e) {
+      ok = false;
+      console.warn('[poker] Verbindung fehlgeschlagen', e);
+      if (this.active) this.status.set('error');
+    } finally {
+      this.ticking = false;
+    }
+    if (!this.active) return;
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const delay = !ok ? 3000 : hidden ? 4000 : POLL_MS;
+    this.loopTimer = setTimeout(() => void this.tick(), this.dirty ? 0 : delay);
+  }
+
+  private async write(state: MemberState & { room: string }): Promise<void> {
+    const res = await fetch(`${REST}?on_conflict=room,id`, {
+      method: 'POST',
+      headers: { ...HEADERS, Prefer: 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify(state),
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`Schreiben: HTTP ${res.status}`);
+    const [row] = (await res.json()) as MemberRow[];
+    if (row) this.myServerTime = Date.parse(row.updated_at);
+  }
+
+  private async read(): Promise<void> {
+    const room = encodeURIComponent(this.room());
+    const res = await fetch(`${REST}?room=eq.${room}&select=*`, { headers: HEADERS, cache: 'no-store' });
+    if (!res.ok) throw new Error(`Lesen: HTTP ${res.status}`);
+    const rows = (await res.json()) as MemberRow[];
+    // "Online" = Lebenszeichen höchstens STALE_MS vor unserem eigenen letzten Schreiben
+    // (beides Serverzeit – unabhängig davon, ob die Uhr des Rechners stimmt).
+    const fresh = rows.filter(
+      (r) => r.id !== this.myId && r.round && this.myServerTime - Date.parse(r.updated_at) < STALE_MS,
+    );
+    this.others.set(fresh);
+
+    let best = this.round();
+    for (const r of fresh) best = newerRound(best, r.round);
+    const mine = this.round();
+    if (!sameRound(best, mine)) {
+      if (best.n > mine.n) this.myVote.set(null);
+      this.round.set(best);
+    }
+  }
+
+  private async removeMe(onUnload: boolean): Promise<void> {
+    if (onUnload && !this.active) return;
+    const room = encodeURIComponent(this.room());
+    try {
+      await fetch(`${REST}?room=eq.${room}&id=eq.${this.myId}`, {
+        method: 'DELETE',
+        headers: HEADERS,
+        keepalive: true,
+      });
+    } catch {
+      /* egal – der Eintrag veraltet ohnehin nach 25 s */
+    }
   }
 }

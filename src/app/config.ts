@@ -2,7 +2,9 @@
  * Öffentliche Supabase-Konfiguration.
  *
  * Der Publishable Key ist dafür gedacht, im Browser zu stehen. Wir nutzen
- * ausschließlich Supabase Realtime (Presence + Broadcast) – es gibt keine Tabellen mit Daten.
+ * die Supabase-REST-API (normales HTTPS, funktioniert auch hinter Firmen-Proxys,
+ * die WebSockets blockieren). Gespeichert wird nur die Tabelle poker_members
+ * (Anzeigename, Karte, Rundenstand); alte Einträge werden automatisch gelöscht.
  */
 export const SUPABASE_URL = 'https://ecfkknlmrjrzkgwnxucq.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_34q-VKLGAcx2Q7sf0POzjw_r_Ym7Qnb';

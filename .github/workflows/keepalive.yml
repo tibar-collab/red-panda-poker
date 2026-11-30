@@ -1,7 +1,7 @@
 name: Supabase wach halten
 
 # Kostenlose Supabase-Projekte werden nach ca. 7 Tagen ohne Aktivität pausiert.
-# Dieser Job ruft alle 3 Tage die API des Projekts auf.
+# Dieser Job fragt alle 3 Tage die Datenbank ab (echte DB-Aktivität).
 on:
   schedule:
     - cron: '17 6 */3 * *'
@@ -16,5 +16,5 @@ jobs:
       - name: Supabase anpingen
         run: |
           curl --fail --silent --show-error \
-            -H "apikey: sb_publishable_34q-VKLGAcx2Q7sf0POzjw_r_Ym7Qnb" \
-            https://ecfkknlmrjrzkgwnxucq.supabase.co/auth/v1/health
+            -H "apikey: sb_publishable_34q-VKLGAcx2Q7sf0POzjw_r_Ym7Qnb" -H "Authorization: Bearer sb_publishable_34q-VKLGAcx2Q7sf0POzjw_r_Ym7Qnb" \
+            "https://ecfkknlmrjrzkgwnxucq.supabase.co/rest/v1/poker_members?select=id&limit=1"
