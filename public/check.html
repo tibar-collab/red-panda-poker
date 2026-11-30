@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Netzwerk-Check</title>
+    <link rel="icon" type="image/svg+xml" href="panda.svg" />
+    <style>
+      :root {
+        --rust: #9e3a17;
+        --cream: #fff4e6;
+        --brown: #3b2416;
+        --bg: #fbecd9;
+        --ok: #4f7d24;
+        --bad: #b3261e;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--brown);
+        font-family: system-ui, sans-serif;
+        line-height: 1.4;
+      }
+      main {
+        max-width: 640px;
+        margin: 0 auto;
+        padding: 24px 16px 40px;
+      }
+      h1 {
+        color: var(--rust);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 1.5rem;
+      }
+      h1 img {
+        width: 40px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        background: #fffaf3;
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: 0 6px 20px rgb(91 42 22 / 0.12);
+      }
+      td {
+        padding: 10px 12px;
+        border-bottom: 1px solid #f0dcc5;
+        vertical-align: top;
+      }
+      td:first-child {
+        width: 2em;
+        font-size: 1.2rem;
+      }
+      small {
+        color: #7d5a45;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      button {
+        margin-top: 18px;
+        font: inherit;
+        font-weight: 700;
+        padding: 10px 20px;
+        border: 0;
+        border-radius: 999px;
+        background: #f2a541;
+        color: var(--brown);
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1><img src="panda.svg" alt="" /> Netzwerk-Check</h1>
+      <p>
+        Diese Seite prüft, welche Echtzeit-Dienste aus deinem Netz erreichbar sind. Bitte im
+        <strong>Firmennetz</strong> öffnen, ca. 15 Sekunden warten und dann einen Screenshot schicken
+        oder „Ergebnis kopieren“ drücken.
+      </p>
+      <table id="results"></table>
+      <button id="copy" type="button">Ergebnis kopieren</button>
+      <p><small id="ua"></small></p>
+    </main>
+    <script>
+      const TIMEOUT = 10000;
+      const SB = 'ecfkknlmrjrzkgwnxucq.supabase.co';
+      const SB_KEY = 'sb_publishable_34q-VKLGAcx2Q7sf0POzjw_r_Ym7Qnb';
+
+      const tests = [
+        ['Supabase HTTPS', 'http', `https://${SB}/auth/v1/health`, { apikey: SB_KEY }],
+        ['Supabase WebSocket', 'ws', `wss://${SB}/realtime/v1/websocket?apikey=${SB_KEY}&vsn=1.0.0`],
+        ['Firebase Realtime DB HTTPS (firebaseio.com)', 'http', 'https://hacker-news.firebaseio.com/v0/maxitem.json'],
+        ['Firebase Realtime DB WebSocket (firebaseio.com)', 'ws', 'wss://hacker-news.firebaseio.com/.ws?v=5&ns=hacker-news'],
+        ['Firebase Realtime DB Europa (firebasedatabase.app)', 'http', 'https://red-panda-poker-check.europe-west1.firebasedatabase.app/.json', null, true],
+        ['Google Firestore', 'http', 'https://firestore.googleapis.com/v1/projects/x/databases/(default)/documents/x/x', null, true],
+        ['Ably HTTPS', 'http', 'https://rest.ably.io/time'],
+        ['Ably WebSocket', 'ws', 'wss://realtime.ably.io/?v=2&key=x', null, true],
+        ['PeerJS (Peer-to-Peer-Vermittlung)', 'http', 'https://0.peerjs.com/peerjs/id'],
+        ['Öffentlicher WebSocket-Echo (websocket.org)', 'ws', 'wss://echo.websocket.org'],
+        ['GitHub API', 'http', 'https://api.github.com/zen'],
+      ];
+
+      const table = document.getElementById('results');
+      const lines = [];
+
+      function row(name) {
+        const tr = table.insertRow();
+        tr.innerHTML = `<td>⏳</td><td><strong>${name}</strong><br><small>prüfe …</small></td>`;
+        return (ok, detail) => {
+          tr.cells[0].textContent = ok ? '✅' : '❌';
+          tr.cells[1].innerHTML = `<strong class="${ok ? 'ok' : 'bad'}">${name}</strong><br><small>${detail}</small>`;
+          lines.push(`${ok ? 'OK  ' : 'FAIL'} ${name}: ${detail}`);
+        };
+      }
+
+      // HTTP: Ein Proxy-Block (Sperrseite ohne CORS-Header) führt zu einem Netzwerkfehler.
+      // anyStatus: Jede Antwort des echten Servers (auch 401/403/404 mit CORS) zählt als erreichbar.
+      async function httpTest(url, headers, anyStatus) {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), TIMEOUT);
+        try {
+          const res = await fetch(url, { headers: headers || {}, signal: ctrl.signal, cache: 'no-store' });
+          const ok = res.ok || anyStatus || res.status === 401;
+          return [ok, `HTTP ${res.status}`];
+        } catch (e) {
+          return [false, e.name === 'AbortError' ? 'Zeitüberschreitung' : 'blockiert / nicht erreichbar'];
+        } finally {
+          clearTimeout(t);
+        }
+      }
+
+      // WebSocket: Erfolg, wenn die Verbindung geöffnet wird und 3 s offen bleibt.
+      function wsTest(url, openIsEnough) {
+        return new Promise((resolve) => {
+          let opened = false;
+          let done = false;
+          const finish = (ok, msg) => {
+            if (done) return;
+            done = true;
+            try { ws.close(); } catch {}
+            resolve([ok, msg]);
+          };
+          let ws;
+          try {
+            ws = new WebSocket(url);
+          } catch (e) {
+            return resolve([false, 'kann nicht geöffnet werden']);
+          }
+          const t = setTimeout(() => finish(opened, opened ? 'verbunden' : 'Zeitüberschreitung'), TIMEOUT);
+          ws.onopen = () => {
+            opened = true;
+            if (openIsEnough) finish(true, 'verbunden');
+            else setTimeout(() => { clearTimeout(t); finish(true, 'verbunden, bleibt offen'); }, 3000);
+          };
+          ws.onerror = () => { if (!opened) { clearTimeout(t); finish(false, 'blockiert / abgelehnt'); } };
+          ws.onclose = (ev) => { if (!opened) { clearTimeout(t); finish(false, `abgelehnt (Code ${ev.code})`); } else if (!done) { clearTimeout(t); finish(true, `verbunden (danach geschlossen, Code ${ev.code})`); } };
+        });
+      }
+
+      (async () => {
+        document.getElementById('ua').textContent = navigator.userAgent;
+        await Promise.all(
+          tests.map(async ([name, kind, url, headers, flag]) => {
+            const done = row(name);
+            const [ok, detail] = kind === 'http' ? await httpTest(url, headers, flag) : await wsTest(url, flag);
+            done(ok, detail);
+          }),
+        );
+      })();
+
+      document.getElementById('copy').onclick = async () => {
+        const text = lines.join('\n') + '\n' + navigator.userAgent;
+        try {
+          await navigator.clipboard.writeText(text);
+          document.getElementById('copy').textContent = 'Kopiert ✓';
+        } catch {
+          prompt('Ergebnis:', text);
+        }
+      };
+    </script>
+  </body>
+</html>
