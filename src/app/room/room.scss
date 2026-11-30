@@ -394,12 +394,42 @@ main {
   .room-name {
     display: none;
   }
+  .table {
+    gap: 14px;
+    padding: 16px 10px 20px;
+  }
+  .center {
+    gap: 6px;
+    app-panda {
+      width: 84px;
+    }
+    .btn {
+      padding: 9px 20px;
+      font-size: 0.95rem;
+    }
+  }
+  .players {
+    gap: 12px 6px;
+  }
   .player {
-    width: 64px;
+    width: 60px;
   }
   .slot {
-    width: 46px;
-    height: 66px;
+    width: 40px;
+    height: 56px;
+    .front {
+      font-size: 1.25rem;
+    }
+  }
+  .pname {
+    font-size: 0.8rem;
+  }
+  /* Platz sparen: statt "(du)" den eigenen Namen farbig hervorheben */
+  .me .pname {
+    color: var(--honey);
+    em {
+      display: none;
+    }
   }
   .pcard {
     width: 44px;
