@@ -15,8 +15,8 @@
   </div>
 </header>
 
-@if (poker.status() === 'error') {
-  <p class="banner">Verbindung unterbrochen – es wird automatisch neu verbunden …</p>
+@if (poker.showConnectionWarning()) {
+  <p class="banner">Verbindung unterbrochen – wird automatisch wiederhergestellt …</p>
 }
 
 <main>

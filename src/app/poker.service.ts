@@ -1,4 +1,4 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, effect, signal } from '@angular/core';
 import { RealtimeChannel, SupabaseClient, createClient } from '@supabase/supabase-js';
 import { DEFAULT_ROOM, SUPABASE_KEY, SUPABASE_URL, cardValue } from './config';
 
@@ -93,6 +93,23 @@ export class PokerService {
   );
 
   readonly joined = computed(() => this.status() !== 'offline');
+
+  /** Erst nach einigen Sekunden ohne Verbindung warnen – kurze Aussetzer heilen sich selbst. */
+  readonly showConnectionWarning = signal(false);
+  private warningTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    effect(() => {
+      const bad = this.status() === 'error' || this.status() === 'connecting';
+      if (!bad) {
+        clearTimeout(this.warningTimer);
+        this.warningTimer = undefined;
+        this.showConnectionWarning.set(false);
+      } else if (!this.warningTimer) {
+        this.warningTimer = setTimeout(() => this.showConnectionWarning.set(true), 5000);
+      }
+    });
+  }
 
   readonly participants = computed<Participant[]>(() => {
     const me: Participant = {
