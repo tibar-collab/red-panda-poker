@@ -8,7 +8,7 @@ Planning Poker fürs Refinement – ohne Werbung, im Rote-Panda-Design.
 
 1. Link öffnen (Standardraum `team`, eigener Raum über `…/#/mein-raum`).
 2. Namen eingeben, optional „nur zuschauen“.
-3. Alle wählen verdeckt eine Karte (Fibonacci: 0, ½, 1, 2, 3, 5, 8, 13, 21, ?, ☕).
+3. Alle wählen verdeckt eine Karte (Fibonacci: 0, 1, 2, 3, 5, 8, 13, 21, ?, ☕).
 4. Jeder darf **Karten aufdecken** → Durchschnitt, Spanne, Verteilung.
    Niedrigste Karte grün, höchste gelb umrandet. Bei Einigkeit jubelt der Panda.
 5. **Neue Runde** setzt alle Karten und das Ticket-Feld zurück.

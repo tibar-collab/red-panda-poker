@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, signal } from '@angular/core';
-import { DECK } from '../config';
+import { DECK, cardValue } from '../config';
 import { Panda, PandaMood } from '../panda/panda';
 import { PokerService } from '../poker.service';
 
@@ -46,7 +46,7 @@ export class Room implements OnDestroy {
   protected extreme(vote: string | null): 'min' | 'max' | null {
     const res = this.poker.result();
     if (!this.poker.round().revealed || vote === null || res.min === res.max) return null;
-    const v = vote === '½' ? 0.5 : Number(vote);
+    const v = cardValue(vote);
     if (v === res.min) return 'min';
     if (v === res.max) return 'max';
     return null;

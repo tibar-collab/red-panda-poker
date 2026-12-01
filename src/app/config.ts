@@ -13,11 +13,10 @@ export const SUPABASE_KEY = 'sb_publishable_34q-VKLGAcx2Q7sf0POzjw_r_Ym7Qnb';
 export const DEFAULT_ROOM = 'team';
 
 /** Fibonacci-Deck. */
-export const DECK: readonly string[] = ['0', '½', '1', '2', '3', '5', '8', '13', '21', '?', '☕'];
+export const DECK: readonly string[] = ['0', '1', '2', '3', '5', '8', '13', '21', '?', '☕'];
 
 /** Wandelt eine Karte in eine Zahl um (oder null für ? / ☕). */
 export function cardValue(card: string): number | null {
-  if (card === '½') return 0.5;
   const n = Number(card);
   return Number.isFinite(n) ? n : null;
 }
